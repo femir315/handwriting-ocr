@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>손글씨 OCR 노트</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.4/tesseract.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root{
+    --bg:#f7f5f2; --card:#ffffff; --ink:#2b2b2b; --accent:#3b6e5e;
+    --accent-soft:#e6efe9; --border:#e4ded6; --muted:#8a8478;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Pretendard","Apple SD Gothic Neo",sans-serif;
+    background:var(--bg); color:var(--ink); padding:24px 16px 60px;
+  }
+  .wrap{max-width:640px; margin:0 auto;}
+  h1{font-size:1.4rem; margin:0 0 4px;}
+  p.sub{color:var(--muted); margin:0 0 24px; font-size:0.9rem;}
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:14px;
+    padding:20px; margin-bottom:20px; box-shadow:0 1px 3px rgba(0,0,0,0.03);
+  }
+  .capture-row{display:flex; gap:10px; flex-wrap:wrap;}
+  label.btn, button{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    background:var(--accent); color:#fff; border:none; border-radius:10px;
+    padding:12px 16px; font-size:0.95rem; cursor:pointer; font-weight:600;
+    transition:opacity .15s;
+  }
+  label.btn:active, button:active{opacity:0.8;}
+  button.secondary{background:var(--accent-soft); color:var(--accent);}
+  button:disabled{background:#ccc; cursor:not-allowed;}
+  input[type=file]{display:none;}
+  #preview{
+    margin-top:14px; max-width:100%; border-radius:10px; display:none;
+    border:1px solid var(--border);
+  }
+  .progress-wrap{margin-top:14px; display:none;}
+  .progress-bar{
+    height:8px; background:var(--accent-soft); border-radius:4px; overflow:hidden;
+  }
+  .progress-fill{height:100%; background:var(--accent); width:0%; transition:width .2s;}
+  .progress-label{font-size:0.8rem; color:var(--muted); margin-top:6px;}
+  textarea{
+    width:100%; min-height:140px; margin-top:14px; border:1px solid var(--border);
+    border-radius:10px; padding:12px; font-size:0.95rem; font-family:inherit;
+    resize:vertical; display:none; background:#fdfcfb;
+  }
+  input[type=text]{
+    width:100%; border:1px solid var(--border); border-radius:10px; padding:10px 12px;
+    font-size:0.9rem; font-family:inherit; margin-top:8px; background:#fdfcfb;
+  }
+  .save-row{display:none; gap:10px; margin-top:12px;}
+  h2{font-size:1.05rem; margin:0 0 12px;}
+  .entry{
+    border-bottom:1px solid var(--border); padding:14px 0;
+  }
+  .entry:last-child{border-bottom:none;}
+  .entry-top{display:flex; justify-content:space-between; align-items:baseline; gap:8px;}
+  .entry-date{font-size:0.78rem; color:var(--muted);}
+  .entry-text{white-space:pre-wrap; margin-top:6px; font-size:0.92rem; line-height:1.5;}
+  .entry-actions{margin-top:8px; display:flex; gap:8px; align-items:center;}
+  .entry-actions button{padding:6px 10px; font-size:0.78rem; border-radius:7px;}
+  .sync-badge{font-size:0.75rem; color:var(--accent); display:inline-flex; align-items:center; gap:3px;}
+  .sync-badge.pending{color:var(--muted);}
+  .empty{color:var(--muted); font-size:0.9rem; text-align:center; padding:20px 0;}
+  .toolbar{display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px; flex-wrap:wrap;}
+  .toolbar button{font-size:0.8rem; padding:7px 12px;}
+  .drive-status{
+    display:flex; align-items:center; gap:8px; font-size:0.85rem; margin-bottom:8px;
+    padding:10px 12px; border-radius:10px; background:var(--accent-soft); color:var(--accent);
+  }
+  .drive-status.off{background:#f1efe9; color:var(--muted);}
+  .drive-row{display:flex; gap:8px; flex-wrap:wrap; align-items:center;}
+  .toggle{display:flex; align-items:center; gap:6px; font-size:0.85rem; color:var(--muted);}
+  small.hint{display:block; color:var(--muted); font-size:0.78rem; margin-top:6px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>✍️ 손글씨 OCR 노트</h1>
+  <p class="sub">손으로 쓴 내용을 사진으로 찍으면 텍스트로 변환하고, 구글 드라이브에 자동으로 저장합니다.</p>
+
+  <div class="card">
+    <div class="drive-status off" id="driveStatus">☁️ 구글 드라이브 연결 안 됨</div>
+    <div class="drive-row">
+      <button id="driveConnectBtn">🔗 구글 드라이브 연결</button>
+      <button class="secondary" id="driveDisconnectBtn" style="display:none;">연결 해제</button>
+    </div>
+    <input type="text" id="folderIdInput" placeholder="(선택) 저장할 구글 드라이브 폴더 ID">
+    <small class="hint">폴더 ID를 비워두면 드라이브 최상위(내 드라이브)에 저장됩니다. 폴더 URL의 .../folders/ 뒤 부분이 폴더 ID예요.</small>
+  </div>
+
+  <div class="card">
+    <div class="capture-row">
+      <label class="btn" for="cameraInput">📷 사진 촬영</label>
+      <input id="cameraInput" type="file" accept="image/*" capture="environment">
+      <label class="btn" for="fileInput" style="background:var(--accent-soft); color:var(--accent);">🖼 사진 선택</label>
+      <input id="fileInput" type="file" accept="image/*">
+    </div>
+
+    <img id="preview" alt="선택한 사진 미리보기">
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-label" id="progressLabel">인식 준비 중...</div>
+    </div>
+
+    <textarea id="resultText" placeholder="인식된 텍스트가 여기에 표시됩니다. 자유롭게 수정할 수 있어요."></textarea>
+
+    <div class="save-row" id="saveRow">
+      <button id="saveBtn">💾 저장하기</button>
+      <button class="secondary" id="retryBtn">🔄 다시 인식</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <h2 style="margin:0;">저장된 노트</h2>
+      <button class="secondary" id="exportBtn">⬇ JSON 내보내기</button>
+    </div>
+    <div id="entryList"></div>
+  </div>
+</div>
+
+<script>
+/* ====== 구글 드라이브 연동 설정 ======
+   1) https://console.cloud.google.com 에서 프로젝트 생성
+   2) "API 및 서비스 > 라이브러리"에서 Google Drive API 사용 설정
+   3) "OAuth 동의 화면" 구성 (외부, 테스트 사용자에 본인 이메일 추가)
+   4) "사용자 인증 정보 > OAuth 클라이언트 ID > 웹 애플리케이션" 생성
+      - 승인된 자바스크립트 원본에 이 앱이 배포된 주소 추가
+        예: https://femir-edu.github.io
+   5) 발급받은 클라이언트 ID를 아래에 붙여넣기
+*/
+const GOOGLE_CLIENT_ID = '128313746703-uin4afe62q0lvc932gq9a26icn3g7mu0.apps.googleusercontent.com';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+let accessToken = null;
+let tokenClient = null;
+
+const driveStatus = document.getElementById('driveStatus');
+const driveConnectBtn = document.getElementById('driveConnectBtn');
+const driveDisconnectBtn = document.getElementById('driveDisconnectBtn');
+const folderIdInput = document.getElementById('folderIdInput');
+
+folderIdInput.value = localStorage.getItem('driveFolderId') || '';
+folderIdInput.addEventListener('change', () => {
+  localStorage.setItem('driveFolderId', folderIdInput.value.trim());
+});
+
+function initTokenClient(){
+  if(!window.google || !google.accounts) return;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: GOOGLE_CLIENT_ID,
+    scope: DRIVE_SCOPE,
+    callback: (resp) => {
+      if(resp.error){
+        setDriveConnected(false);
+        alert('구글 드라이브 연결에 실패했어요: ' + resp.error);
+        return;
+      }
+      accessToken = resp.access_token;
+      setDriveConnected(true);
+      syncPendingEntries();
+    }
+  });
+}
+window.addEventListener('load', () => setTimeout(initTokenClient, 300));
+
+function setDriveConnected(connected){
+  if(connected){
+    driveStatus.textContent = '☁️ 구글 드라이브 연결됨 — 저장 시 자동 업로드됩니다';
+    driveStatus.classList.remove('off');
+    driveConnectBtn.style.display = 'none';
+    driveDisconnectBtn.style.display = 'inline-flex';
+  } else {
+    driveStatus.textContent = '☁️ 구글 드라이브 연결 안 됨';
+    driveStatus.classList.add('off');
+    driveConnectBtn.style.display = 'inline-flex';
+    driveDisconnectBtn.style.display = 'none';
+  }
+}
+
+driveConnectBtn.addEventListener('click', () => {
+  if(GOOGLE_CLIENT_ID.includes('YOUR_CLIENT_ID_HERE')){
+    alert('먼저 코드 안의 GOOGLE_CLIENT_ID를 본인의 구글 클라이언트 ID로 교체해야 해요. (주석 참고)');
+    return;
+  }
+  if(!tokenClient){ initTokenClient(); }
+  tokenClient.requestAccessToken({ prompt: 'consent' });
+});
+
+driveDisconnectBtn.addEventListener('click', () => {
+  if(accessToken){
+    google.accounts.oauth2.revoke(accessToken, () => {});
+  }
+  accessToken = null;
+  setDriveConnected(false);
+});
+
+async function uploadTextToDrive(filename, text){
+  if(!accessToken) return null;
+  const folderId = folderIdInput.value.trim();
+  const metadata = { name: filename, mimeType: 'text/plain' };
+  if(folderId) metadata.parents = [folderId];
+
+  const boundary = '-------ocrupload' + Date.now();
+  const delimiter = `\r\n--${boundary}\r\n`;
+  const closeDelim = `\r\n--${boundary}--`;
+
+  const body =
+    delimiter +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) +
+    delimiter +
+    'Content-Type: text/plain; charset=UTF-8\r\n\r\n' +
+    text +
+    closeDelim;
+
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + accessToken,
+      'Content-Type': `multipart/related; boundary=${boundary}`
+    },
+    body
+  });
+
+  if(!res.ok){
+    const errText = await res.text();
+    throw new Error('Drive 업로드 실패: ' + errText);
+  }
+  return res.json();
+}
+
+async function syncPendingEntries(){
+  const entries = loadEntries();
+  let changed = false;
+  for(const entry of entries){
+    if(!entry.driveFileId){
+      try{
+        const filename = `handwriting-note-${entry.createdAt.replace(/[:.]/g,'-')}.txt`;
+        const file = await uploadTextToDrive(filename, entry.text);
+        entry.driveFileId = file.id;
+        changed = true;
+      }catch(err){
+        console.error(err);
+      }
+    }
+  }
+  if(changed){
+    saveEntries(entries);
+    renderEntries();
+  }
+}
+
+/* ====== 이하 OCR / 저장 로직 ====== */
+const cameraInput = document.getElementById('cameraInput');
+const fileInput = document.getElementById('fileInput');
+const preview = document.getElementById('preview');
+const progressWrap = document.getElementById('progressWrap');
+const progressFill = document.getElementById('progressFill');
+const progressLabel = document.getElementById('progressLabel');
+const resultText = document.getElementById('resultText');
+const saveRow = document.getElementById('saveRow');
+const saveBtn = document.getElementById('saveBtn');
+const retryBtn = document.getElementById('retryBtn');
+const entryList = document.getElementById('entryList');
+const exportBtn = document.getElementById('exportBtn');
+
+let currentImageDataUrl = null;
+const STORAGE_KEY = 'handwritingOcrEntries';
+
+function loadEntries(){
+  try{
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+  }catch(e){ return []; }
+}
+function saveEntries(entries){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+}
+function renderEntries(){
+  const entries = loadEntries().slice().reverse();
+  if(entries.length === 0){
+    entryList.innerHTML = '<div class="empty">아직 저장된 노트가 없어요.</div>';
+    return;
+  }
+  entryList.innerHTML = entries.map(e => `
+    <div class="entry" data-id="${e.id}">
+      <div class="entry-top">
+        <strong>노트</strong>
+        <span class="entry-date">${new Date(e.createdAt).toLocaleString('ko-KR')}</span>
+      </div>
+      <div class="entry-text">${escapeHtml(e.text)}</div>
+      <div class="entry-actions">
+        <button class="secondary copy-btn" data-id="${e.id}">복사</button>
+        <button class="secondary delete-btn" data-id="${e.id}">삭제</button>
+        <span class="sync-badge ${e.driveFileId ? '' : 'pending'}">${e.driveFileId ? '☁️ 드라이브 저장됨' : '⏳ 드라이브 대기중'}</span>
+      </div>
+    </div>
+  `).join('');
+}
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+entryList.addEventListener('click', (e) => {
+  const id = e.target.dataset.id;
+  if(!id) return;
+  let entries = loadEntries();
+  if(e.target.classList.contains('delete-btn')){
+    entries = entries.filter(en => en.id !== id);
+    saveEntries(entries);
+    renderEntries();
+  } else if(e.target.classList.contains('copy-btn')){
+    const entry = entries.find(en => en.id === id);
+    if(entry) navigator.clipboard.writeText(entry.text);
+    e.target.textContent = '복사됨!';
+    setTimeout(() => e.target.textContent = '복사', 1200);
+  }
+});
+
+function handleFile(file){
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    currentImageDataUrl = e.target.result;
+    preview.src = currentImageDataUrl;
+    preview.style.display = 'block';
+    resultText.style.display = 'none';
+    saveRow.style.display = 'none';
+    runOcr(currentImageDataUrl);
+  };
+  reader.readAsDataURL(file);
+}
+
+cameraInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+async function runOcr(imageDataUrl){
+  progressWrap.style.display = 'block';
+  progressFill.style.width = '0%';
+  progressLabel.textContent = '인식 준비 중...';
+  resultText.style.display = 'none';
+  saveRow.style.display = 'none';
+
+  try{
+    const result = await Tesseract.recognize(imageDataUrl, 'kor+eng', {
+      logger: (m) => {
+        if(m.status === 'recognizing text'){
+          const pct = Math.round(m.progress * 100);
+          progressFill.style.width = pct + '%';
+          progressLabel.textContent = `텍스트 인식 중... ${pct}%`;
+        } else {
+          progressLabel.textContent = m.status;
+        }
+      }
+    });
+    resultText.value = result.data.text.trim();
+    progressWrap.style.display = 'none';
+    resultText.style.display = 'block';
+    saveRow.style.display = 'flex';
+  }catch(err){
+    progressLabel.textContent = '인식 중 오류가 발생했어요: ' + err.message;
+  }
+}
+
+retryBtn.addEventListener('click', () => {
+  if(currentImageDataUrl) runOcr(currentImageDataUrl);
+});
+
+saveBtn.addEventListener('click', async () => {
+  const text = resultText.value.trim();
+  if(!text) return;
+  const entry = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2,6),
+    text,
+    createdAt: new Date().toISOString(),
+    driveFileId: null
+  };
+  const entries = loadEntries();
+  entries.push(entry);
+  saveEntries(entries);
+  renderEntries();
+  resultText.value = '';
+  resultText.style.display = 'none';
+  saveRow.style.display = 'none';
+  preview.style.display = 'none';
+  cameraInput.value = '';
+  fileInput.value = '';
+
+  if(accessToken){
+    try{
+      const filename = `handwriting-note-${entry.createdAt.replace(/[:.]/g,'-')}.txt`;
+      const file = await uploadTextToDrive(filename, entry.text);
+      entry.driveFileId = file.id;
+      const updated = loadEntries().map(en => en.id === entry.id ? entry : en);
+      saveEntries(updated);
+      renderEntries();
+    }catch(err){
+      console.error(err);
+      alert('드라이브 업로드 중 문제가 발생했어요. 로컬에는 저장되었습니다.');
+    }
+  }
+});
+
+exportBtn.addEventListener('click', () => {
+  const entries = loadEntries();
+  const blob = new Blob([JSON.stringify(entries, null, 2)], {type: 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'handwriting-notes.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+renderEntries();
+</script>
+</body>
+</html>
